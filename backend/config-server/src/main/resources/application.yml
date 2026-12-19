@@ -1,0 +1,22 @@
+server:
+  port: 8888
+
+spring:
+  application:
+    name: config-server
+  profiles:
+    # "native" reads from the packaged classpath:/config-repo folder.
+    # Swap to a git backend later by changing this profile and adding
+    # spring.cloud.config.server.git.uri.
+    active: native
+  cloud:
+    config:
+      server:
+        native:
+          search-locations: classpath:/config-repo
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

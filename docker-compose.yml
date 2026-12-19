@@ -1,0 +1,165 @@
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: parttime-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      # The other schemas are created by their services
+      # (createDatabaseIfNotExist=true in each JDBC URL).
+      MYSQL_DATABASE: parttime_auth
+    # Host port 3307 (not 3306) so it doesn't clash with a MySQL already
+    # installed/running on your machine. Inside Docker it is still 3306.
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  # Local email inbox for development. SMTP on 1025, web UI on http://localhost:8025.
+  # No real email leaves this machine.
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: parttime-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # Web inbox
+
+  # ---------------------------------------------------------------------------
+  # Full Spring Cloud stack. These are NOT started by a plain `docker compose up`
+  # (they use the "stack" profile). To run everything in Docker:
+  #
+  #   cd backend && mvn -DskipTests package && cd ..
+  #   docker compose --profile stack up -d --build
+  #
+  # The React app then talks to http://localhost:8080 exactly as in local dev.
+  # ---------------------------------------------------------------------------
+
+  config-server:
+    build:
+      context: ./backend
+      args:
+        SERVICE: config-server
+    image: parttime/config-server:dev
+    profiles: ["stack"]
+    restart: unless-stopped
+    ports:
+      - "8888:8888"
+
+  discovery-server:
+    build:
+      context: ./backend
+      args:
+        SERVICE: discovery-server
+    image: parttime/discovery-server:dev
+    profiles: ["stack"]
+    restart: unless-stopped
+    ports:
+      - "8761:8761"
+
+  auth-service:
+    build:
+      context: ./backend
+      args:
+        SERVICE: auth-service
+    image: parttime/auth-service:dev
+    profiles: ["stack"]
+    restart: unless-stopped
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      EUREKA_HOSTNAME: auth-service
+      DB_URL: jdbc:mysql://mysql:3306/parttime_auth?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      DB_USERNAME: root
+      DB_PASSWORD: root
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - auth_uploads:/data/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+      config-server:
+        condition: service_started
+      discovery-server:
+        condition: service_started
+
+  job-service:
+    build:
+      context: ./backend
+      args:
+        SERVICE: job-service
+    image: parttime/job-service:dev
+    profiles: ["stack"]
+    restart: unless-stopped
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      EUREKA_HOSTNAME: job-service
+      DB_URL: jdbc:mysql://mysql:3306/parttime_job?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      DB_USERNAME: root
+      DB_PASSWORD: root
+    depends_on:
+      mysql:
+        condition: service_healthy
+      config-server:
+        condition: service_started
+      discovery-server:
+        condition: service_started
+
+  application-service:
+    build:
+      context: ./backend
+      args:
+        SERVICE: application-service
+    image: parttime/application-service:dev
+    profiles: ["stack"]
+    restart: unless-stopped
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      EUREKA_HOSTNAME: application-service
+      DB_URL: jdbc:mysql://mysql:3306/parttime_application?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      DB_USERNAME: root
+      DB_PASSWORD: root
+      MAIL_ENABLED: "true"
+      MAIL_HOST: mailpit
+      MAIL_PORT: "1025"
+      FRONTEND_URL: http://localhost:5173
+    depends_on:
+      mysql:
+        condition: service_healthy
+      config-server:
+        condition: service_started
+      discovery-server:
+        condition: service_started
+      mailpit:
+        condition: service_started
+
+  api-gateway:
+    build:
+      context: ./backend
+      args:
+        SERVICE: api-gateway
+    image: parttime/api-gateway:dev
+    profiles: ["stack"]
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      EUREKA_HOSTNAME: api-gateway
+    depends_on:
+      config-server:
+        condition: service_started
+      discovery-server:
+        condition: service_started
+
+volumes:
+  mysql_data:
+  auth_uploads:

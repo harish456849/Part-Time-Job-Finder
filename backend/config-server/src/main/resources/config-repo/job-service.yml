@@ -1,0 +1,3 @@
+# job-service owns parttime_job and stores a poster snapshot on each job.
+app:
+  seed-demo-data: ${SEED_DEMO_DATA:true}

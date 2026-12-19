@@ -1,0 +1,32 @@
+# Shared configuration served by Spring Cloud Config to every service.
+# Each service imports it with:
+#   spring.config.import: optional:configserver:http://localhost:8888
+#
+# Secrets and datasource URLs stay in each service's local application.yml so
+# the stack still boots when the config server is unavailable.
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+    registry-fetch-interval-seconds: 5
+  instance:
+    prefer-ip-address: false
+    hostname: ${EUREKA_HOSTNAME:localhost}
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+app:
+  jwt:
+    # Change this in production. Must be at least 32 bytes for HS256.
+    secret: ${JWT_SECRET:parttime-jobs-dev-secret-change-me-please-0123456789abcdef}
+    expiration-minutes: ${JWT_EXPIRATION_MINUTES:1440}
+  internal:
+    # Shared secret for /internal/** endpoints. The gateway never exposes them.
+    token: ${INTERNAL_TOKEN:parttime-internal-dev-token}
+  cors:
+    allowed-origins: ${CORS_ORIGINS:http://localhost:5173,http://localhost:3000}
+
+logging:
+  level:
+    com.parttimejobs: INFO

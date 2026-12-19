@@ -1,0 +1,3 @@
+# auth-service owns parttime_auth. Demo data is seeded on an empty database.
+app:
+  seed-demo-data: ${SEED_DEMO_DATA:true}

@@ -1,0 +1,83 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  config:
+    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+  cloud:
+    gateway:
+      discovery:
+        locator:
+          # Routes are declared explicitly below; do not auto-expose every
+          # Eureka-registered service under its service id.
+          enabled: false
+      default-filters:
+        # Downstream services do not add CORS headers, but this keeps a single
+        # value if one ever does.
+        - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin
+      globalcors:
+        add-to-simple-url-handler-mapping: true
+        cors-configurations:
+          '[/**]':
+            allowedOrigins: ${CORS_ORIGINS:http://localhost:5173,http://localhost:3000}
+            allowedMethods: "*"
+            allowedHeaders: "*"
+            exposedHeaders: "*"
+            allowCredentials: true
+            maxAge: 3600
+      routes:
+        # Application routes must be matched before the generic /api/jobs/**
+        # rule, otherwise "apply" and "applications" would go to job-service.
+        - id: job-apply
+          uri: lb://application-service
+          order: -10
+          predicates:
+            - Path=/api/jobs/*/apply
+            - Method=POST
+
+        - id: job-applications
+          uri: lb://application-service
+          order: -10
+          predicates:
+            - Path=/api/jobs/*/applications
+            - Method=GET
+
+        - id: application-service
+          uri: lb://application-service
+          order: -5
+          predicates:
+            - Path=/api/applications/**
+
+        - id: auth-service
+          uri: lb://auth-service
+          order: -5
+          predicates:
+            - Path=/api/auth/**,/api/admin/**,/api/profile/**
+
+        - id: job-service
+          uri: lb://job-service
+          order: 0
+          predicates:
+            - Path=/api/jobs/**,/api/meta
+
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+    registry-fetch-interval-seconds: 5
+  instance:
+    prefer-ip-address: false
+    hostname: ${EUREKA_HOSTNAME:localhost}
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway

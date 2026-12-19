@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+frontend/dist/
+
+# java / maven
+**/target/
+*.class
+
+# uploaded student certificates (local dev data)
+backend/uploads/
+
+# archived monolith (reference only - safe to delete)
+backend-legacy/
+
+# env & secrets
+.env
+.env.local
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.metadata/
+.DS_Store
+Thumbs.db
+
+# logs
+*.log

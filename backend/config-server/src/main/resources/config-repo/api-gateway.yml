@@ -1,0 +1,4 @@
+# The gateway routes to Eureka service names; no local routes to override.
+logging:
+  level:
+    org.springframework.cloud.gateway: INFO

@@ -1,0 +1,6 @@
+# application-service owns parttime_application and sends the poster email.
+app:
+  mail:
+    enabled: ${MAIL_ENABLED:false}
+    from: ${MAIL_FROM:no-reply@parttime.local}
+    frontend-url: ${FRONTEND_URL:http://localhost:5173}
