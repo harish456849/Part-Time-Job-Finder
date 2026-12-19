@@ -17,6 +17,9 @@ eureka:
     lease-expiration-duration-in-seconds: 30
 
 app:
+  csrf:
+    cookie-same-site: ${CSRF_COOKIE_SAME_SITE:Lax}
+    cookie-secure: ${CSRF_COOKIE_SECURE:false}
   jwt:
     # Change this in production. Must be at least 32 bytes for HS256.
     secret: ${JWT_SECRET:parttime-jobs-dev-secret-change-me-please-0123456789abcdef}

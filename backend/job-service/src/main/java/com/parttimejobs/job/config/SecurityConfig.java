@@ -1,9 +1,11 @@
 package com.parttimejobs.job.config;
 
+import com.parttimejobs.common.security.CsrfCookieSupport;
 import com.parttimejobs.common.security.JwtAuthenticationFilter;
 import com.parttimejobs.common.security.JwtService;
 import com.parttimejobs.common.security.SecurityErrorHandlers;
 import jakarta.servlet.DispatcherType;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -22,9 +24,15 @@ import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 public class SecurityConfig {
 
     private final JwtService jwtService;
+    private final String csrfCookieSameSite;
+    private final boolean csrfCookieSecure;
 
-    public SecurityConfig(JwtService jwtService) {
+    public SecurityConfig(JwtService jwtService,
+                          @Value("${app.csrf.cookie-same-site:Lax}") String csrfCookieSameSite,
+                          @Value("${app.csrf.cookie-secure:false}") boolean csrfCookieSecure) {
         this.jwtService = jwtService;
+        this.csrfCookieSameSite = csrfCookieSameSite;
+        this.csrfCookieSecure = csrfCookieSecure;
     }
 
     @Bean
@@ -60,8 +68,6 @@ public class SecurityConfig {
     }
 
     private CookieCsrfTokenRepository csrfRepository() {
-        CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
-        repository.setCookiePath("/");
-        return repository;
+        return CsrfCookieSupport.repository(csrfCookieSameSite, csrfCookieSecure);
     }
 }

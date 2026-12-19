@@ -222,7 +222,8 @@ Two deployment shapes:
 **A. Same domain as the API (simplest).** Serve `dist/` with Nginx or Caddy and reverse-proxy
 `/api` to the gateway. No `VITE_API_URL` needed, no CORS needed.
 
-**B. Static host (Netlify, Vercel, S3, GitHub Pages).** Set the API URL at build time:
+**B. Static host (Render Static Site, Netlify, Vercel, S3, GitHub Pages).** Set the API URL at
+build time:
 
 ```bat
 set VITE_API_URL=https://api.yourdomain.com/api
@@ -230,7 +231,26 @@ npm run build
 ```
 
 Then allow that origin on the backend (`CORS_ORIGINS` on the gateway), or every call fails with
-a CORS error.
+a CORS error. If the static site and the API are on different sites (for example Render
+Static Site + Render Web Service, `https://app.onrender.com` and
+`https://api.onrender.com`), the backend must also set `CSRF_COOKIE_SAME_SITE=None` and
+`CSRF_COOKIE_SECURE=true` so the browser sends the `XSRF-TOKEN` cookie on credentialed calls.
+The repo's `render.yaml` already sets these for the Render backend services.
+
+**Render Static Site settings used by this project**
+
+| Setting | Value |
+|---------|-------|
+| Repository / branch | `Part-Time-Job-Finder`, branch you deploy (e.g. `first-deployment` or `main`) |
+| Root Directory | `frontend` |
+| Build Command | `npm ci && npm run build` |
+| Publish Directory | `dist` |
+| Environment variable | `VITE_API_URL=https://<your-api-gateway>.onrender.com/api` |
+| Rewrite rule | `/*` → `/index.html` (so routes like `/jobs/5` and `/profile` survive a refresh) |
+
+After changing `VITE_API_URL` in Render, trigger **Manual Deploy → Clear build cache & deploy**
+so Vite rebuilds the bundle with the new value. The backend deployment steps (Blueprint,
+database, CORS, persistent certificate disk) are in `../backend/README.md` section 12.
 
 In both cases, configure an **SPA rewrite**: any unknown path must return `index.html`.
 Otherwise refreshing `/jobs/5` returns 404 because that file does not exist on disk.
@@ -250,7 +270,9 @@ Otherwise refreshing `/jobs/5` returns 404 because that file does not exist on d
 | Header says "student" but actions fail as if it were an employer | Another tab replaced the shared `pt_token`. The app re-syncs on tab focus and after the 403; click the window (or reload) and the header will match. |
 | `Port 5173 is already in use` | Another dev server is running. Stop it, or `npm run dev -- --port 5174`. |
 | `npm install` fails behind a company proxy | `npm config set proxy http://host:port` and `npm config set https-proxy http://host:port`, then retry. |
-| Works in dev, CORS error in production | Dev uses the Vite proxy; production does not. Set `CORS_ORIGINS` on the gateway to the real origin. |
+| Works in dev, CORS error in production | Dev uses the Vite proxy; production does not. Set `CORS_ORIGINS` on the gateway to the real origin (exact scheme/host, no trailing slash). |
+| `403` CSRF / cookie not sent after deploying frontend and API separately | Backend needs `CSRF_COOKIE_SAME_SITE=None` and `CSRF_COOKIE_SECURE=true` on auth/job/application (already set by `render.yaml`), and the frontend must be on HTTPS. Set `CORS_ORIGINS` to the exact frontend origin. Cross-site cookies may be blocked by strict browser tracking protection; use a same-site custom domain/proxy if needed. |
+| API calls go to the wrong URL on Render | `VITE_API_URL` is read at build time; set it in Render Environment, then redeploy with build cache cleared. |
 | Refreshing a page gives 404 in production | Missing SPA rewrite to `index.html` on the web server. |
 | Styles look stale after `npm run build` | Hard refresh (`Ctrl+F5`); the browser cached the old asset names. |
 

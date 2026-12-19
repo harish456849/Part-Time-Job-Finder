@@ -3,10 +3,12 @@ package com.parttimejobs.auth.config;
 import com.parttimejobs.auth.repository.UserRepository;
 import com.parttimejobs.auth.security.ActiveUserFilter;
 import com.parttimejobs.auth.security.AppUserDetailsService;
+import com.parttimejobs.common.security.CsrfCookieSupport;
 import com.parttimejobs.common.security.JwtAuthenticationFilter;
 import com.parttimejobs.common.security.JwtService;
 import com.parttimejobs.common.security.SecurityErrorHandlers;
 import jakarta.servlet.DispatcherType;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -34,13 +36,19 @@ public class SecurityConfig {
     private final JwtService jwtService;
     private final AppUserDetailsService userDetailsService;
     private final UserRepository userRepository;
+    private final String csrfCookieSameSite;
+    private final boolean csrfCookieSecure;
 
     public SecurityConfig(JwtService jwtService,
                           AppUserDetailsService userDetailsService,
-                          UserRepository userRepository) {
+                          UserRepository userRepository,
+                          @Value("${app.csrf.cookie-same-site:Lax}") String csrfCookieSameSite,
+                          @Value("${app.csrf.cookie-secure:false}") boolean csrfCookieSecure) {
         this.jwtService = jwtService;
         this.userDetailsService = userDetailsService;
         this.userRepository = userRepository;
+        this.csrfCookieSameSite = csrfCookieSameSite;
+        this.csrfCookieSecure = csrfCookieSecure;
     }
 
     @Bean
@@ -73,9 +81,7 @@ public class SecurityConfig {
 
     /** The same XSRF-TOKEN / X-XSRF-TOKEN pair is accepted by every service. */
     private CookieCsrfTokenRepository csrfRepository() {
-        CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
-        repository.setCookiePath("/");
-        return repository;
+        return CsrfCookieSupport.repository(csrfCookieSameSite, csrfCookieSecure);
     }
 
     @Bean
