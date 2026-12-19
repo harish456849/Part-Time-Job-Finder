@@ -270,6 +270,11 @@ E-mail addresses are stored **lower-case** (`qa.studentE@…` becomes `qa.studen
 Only the gateway (`8080`) is meant to be public in production. Everything else should stay on
 the private network.
 
+> **Cloud ports:** every service's `server.port` is `${PORT:<local default>}`. Locally that
+> gives the ports above; on Render, which sets `PORT=10000` for each service, all six services
+> listen on `10000` inside their own containers (and the internal URLs in `render.yaml` use
+> `:10000`).
+
 ---
 
 ## 7. Configuration
@@ -277,7 +282,7 @@ the private network.
 There are **two layers**, and both ship with working defaults:
 
 1. `config-server/src/main/resources/config-repo/application.yml` — the shared block (JWT secret,
-   internal token, Eureka address, CORS origins) served to every service.
+   internal token, CSRF cookie defaults, Eureka address, CORS origins) served to every service.
 2. Each service's own `src/main/resources/application.yml` — port, datasource URL, mail, and a
    copy of the same defaults, so a service still boots when Config Server is down.
 
@@ -305,14 +310,17 @@ Useful variables:
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
+| `PORT` | service default (`8080` gateway, `8081` auth, `8082` job, `8083` application, `8761` Eureka, `8888` config) | Port the service listens on; Render sets `10000` |
 | `DB_URL` | `jdbc:mysql://localhost:3307/parttime_<service>?...` | That service's schema |
 | `DB_USERNAME` / `DB_PASSWORD` | `root` / `root` | MySQL login |
 | `JWT_SECRET` | dev placeholder | HS256 signing key, **32+ bytes** |
 | `JWT_EXPIRATION_MINUTES` | `1440` | Token lifetime (24 h) |
 | `INTERNAL_TOKEN` | dev placeholder | Shared header for `/internal/**` |
 | `CORS_ORIGINS` | `http://localhost:5173,http://localhost:3000` | Allowed browser origins (gateway) |
+| `CSRF_COOKIE_SAME_SITE` | `Lax` | CSRF cookie `SameSite`; use `None` (with `CSRF_COOKIE_SECURE=true`) when the frontend and API are different sites, e.g. Render |
+| `CSRF_COOKIE_SECURE` | `false` | Add the `Secure` attribute to the CSRF cookie (HTTPS) |
 | `EUREKA_URL` | `http://localhost:8761/eureka/` | Registry address |
-| `EUREKA_HOSTNAME` | `localhost` | How a service registers (Docker uses the service name) |
+| `EUREKA_HOSTNAME` | `localhost` | How a service registers (Docker/Render uses the service name) |
 | `CONFIG_SERVER_URL` | `http://localhost:8888` | Where to fetch shared config |
 | `UPLOAD_DIR` | `uploads` (relative to the working directory, i.e. `backend/`) | Folder where uploaded student certificates are stored |
 | `MAX_CERTIFICATE_BYTES` | `5242880` (5 MB) | Largest certificate file accepted |
@@ -441,11 +449,13 @@ is *willing to work* with a link to `/jobs/{id}/applicants`.
 ## 11. Docker: run the whole backend in containers
 
 ```bash
-cd backend
-mvn -DskipTests package     # the Dockerfile copies the jars, so build first
-cd ..
 docker compose --profile stack up -d --build
 ```
+
+The single multi-stage `Dockerfile` builds each service **from source** (a Maven build stage
+followed by a JRE runtime stage), so you no longer need to run `mvn package` on the host first.
+The build context is `backend/`; `.dockerignore` keeps `target/` and `uploads/` out. The first
+build downloads Maven dependencies inside the image.
 
 Only `8080` (gateway), `8761` (Eureka), `8888` (config) and `8025` (Mailpit) are published. The
 services register in Eureka under their container names (`EUREKA_HOSTNAME=<service-name>`), which
@@ -456,7 +466,109 @@ what local development needs.
 
 ---
 
-## 12. Security notes (read before letting anyone else use it)
+## 12. Deploying to Render
+
+`render.yaml` in the project root is a Render Blueprint that creates the whole backend from the
+single `backend/Dockerfile`:
+
+| Render service | Type / plan | `SERVICE` build arg | Public? |
+|----------------|-------------|---------------------|---------|
+| `parttime-discovery-server` | private_service / starter | `discovery-server` | no |
+| `parttime-config-server` | private_service / starter | `config-server` | no |
+| `parttime-auth-service` | private_service / starter + 1 GB disk | `auth-service` | no |
+| `parttime-job-service` | private_service / starter | `job-service` | no |
+| `parttime-application-service` | private_service / starter | `application-service` | no |
+| `parttime-api-gateway` | web / free | `api-gateway` | yes, `/api/health` check |
+
+The React app is deployed separately as a **Render Static Site** (root directory `frontend`,
+build command `npm ci && npm run build`, publish directory `dist`, rewrite `/*` → `/index.html`).
+
+### Before syncing the Blueprint
+
+1. **MySQL:** Render does not offer managed MySQL. Create a MySQL database with a provider such
+   as Aiven, Railway, Clever Cloud or TiDB Cloud. It must be reachable from Render over the
+   public internet (TLS). Create (or let the service create) three schemas: `parttime_auth`,
+   `parttime_job`, `parttime_application`. Have these three JDBC URLs ready:
+   ```text
+   jdbc:mysql://HOST:PORT/parttime_auth?createDatabaseIfNotExist=true&useSSL=true&serverTimezone=UTC
+   jdbc:mysql://HOST:PORT/parttime_job?createDatabaseIfNotExist=true&useSSL=true&serverTimezone=UTC
+   jdbc:mysql://HOST:PORT/parttime_application?createDatabaseIfNotExist=true&useSSL=true&serverTimezone=UTC
+   ```
+   Adjust `useSSL` / add provider-specific parameters (for example `sslMode=REQUIRED`) if your
+   provider requires them. `createDatabaseIfNotExist=true` works only if the DB user may create
+   schemas.
+2. **Frontend URL:** your deployed static site origin, e.g. `https://your-frontend.onrender.com`
+   (no trailing slash). It is used for `CORS_ORIGINS` and `FRONTEND_URL`.
+3. **Branch:** the Blueprint lives on branch `first-deployment`. Push that branch, then in Render
+   choose **New → Blueprint**, pick the repository and branch `first-deployment`.
+
+### Values Render prompts for (`sync: false`)
+
+| Service | Variable | What to enter |
+|---------|----------|---------------|
+| shared group `parttime-secrets` | `DB_USERNAME` / `DB_PASSWORD` | MySQL login (shared by all three data services) |
+| `parttime-auth-service` | `DB_URL` | `.../parttime_auth?...` URL |
+| `parttime-job-service` | `DB_URL` | `.../parttime_job?...` URL |
+| `parttime-application-service` | `DB_URL` | `.../parttime_application?...` URL |
+| `parttime-application-service` | `FRONTEND_URL` | frontend origin, e.g. `https://your-frontend.onrender.com` |
+| `parttime-api-gateway` | `CORS_ORIGINS` | same frontend origin (comma-separate more origins if needed) |
+
+`JWT_SECRET` and `INTERNAL_TOKEN` are generated once by Render in the shared group and injected
+into auth, job and application services, so all three validate the same tokens/internal calls.
+Each service also reads Render's `PORT` (default `10000`), and the Blueprint sets
+`CONFIG_SERVER_URL=http://parttime-config-server:10000`,
+`EUREKA_URL=http://parttime-discovery-server:10000/eureka/` and each service's unique
+`EUREKA_HOSTNAME`, matching the service names above. If Render asks you to rename a service
+because the name is already taken, update every reference to that name in `render.yaml`.
+
+### After the Blueprint syncs
+
+1. Wait until all services show **Live** (Eureka registration can take ~30–60 s after boot; the
+   gateway's health check `/api/health` is served by the gateway itself).
+2. Check `https://<gateway-url>/api/health` returns `{"status":"ok",...}`.
+3. On the Render Static Site, set `VITE_API_URL=https://<gateway-url>/api` and redeploy with
+   **Clear build cache & deploy**. The SPA calls `fetch(..., { credentials: 'include' })`, so CORS
+   and cookies work with the `CORS_ORIGINS=https://<frontend-origin>` and
+   `CSRF_COOKIE_SAME_SITE=None` / `CSRF_COOKIE_SECURE=true` settings from `render.yaml`.
+4. The first call after a cold start can return `503` while Eureka registrations propagate; go
+   to the service's Render **Logs** for errors.
+
+### Production behaviour to know
+
+- **Demo data is off** (`SEED_DEMO_DATA=false`) on auth and job services. For a showcase, set it
+  to `true` on **both** services and redeploy; remember demo accounts have publicly known
+  passwords (`Admin@123`, etc.), so switch it back off afterwards.
+- **Certificate uploads** go to the Render disk mounted at `/var/data` with
+  `UPLOAD_DIR=/var/data/uploads`, so redeploys do not erase files.
+- **Email** is off (`MAIL_ENABLED=false`). To send real poster emails, set `MAIL_HOST`,
+  `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM`, `MAIL_SMTP_AUTH=true`,
+  `MAIL_STARTTLS=true` and `MAIL_ENABLED=true` on `parttime-application-service`.
+- **Cost:** free instances cannot run private services or disks. The five private services are
+  `plan: starter`; the gateway is `plan: free` (it sleeps after inactivity, so the first request
+  may be slow). Check Render's current pricing; external MySQL may also cost money.
+- **Third-party cookie note:** `SameSite=None; Secure` covers Chrome/Firefox/Edge and Render
+  subdomains. Safari or strict tracking-protection settings may block cross-site cookies; if
+  that happens for your users, serve the frontend and API under one custom domain (or via a
+  small reverse proxy) so they are same-site.
+- After merging `first-deployment` into `main`, change the branch for each Render service (or
+  update `branch:` in `render.yaml`) so future deploys track `main`.
+
+### Render troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| Build fails with `COPY failed` / missing jar | Check the `SERVICE` Docker build arg matches a module folder under `backend/`. |
+| `503 Service Unavailable` from gateway | One of the services has not registered yet, crashed, or cannot reach Eureka/DB. Check its Render logs. |
+| CORS error in browser | `CORS_ORIGINS` must match the frontend origin exactly (`https://...`, no trailing slash, no `*`). |
+| `401`/`403` on POST after login | Ensure `CSRF_COOKIE_SAME_SITE=None` and `CSRF_COOKIE_SECURE=true` are set on auth, job and application services, and that the frontend uses HTTPS. |
+| SQL error `Unknown database` | Create the three schemas manually or grant the DB user permission to create databases. |
+| `Communications link failure` / timeout | External MySQL is unreachable; check host/port, provider firewall/IP allowlist and TLS parameters in `DB_URL`. |
+| Upload lost after redeploy | Auth service must have the Render disk mounted at `/var/data` and `UPLOAD_DIR=/var/data/uploads`. |
+| Service name already taken | Rename in Blueprint sync and update `EUREKA_URL`, `CONFIG_SERVER_URL`, `EUREKA_HOSTNAME` values (and frontend `VITE_API_URL`) accordingly. |
+
+---
+
+## 13. Security notes (read before letting anyone else use it)
 
 - Change `JWT_SECRET` and `INTERNAL_TOKEN`. The values in the repo are development placeholders.
 - `/internal/**` must never be reachable from the internet. The gateway does not route it, and
@@ -466,11 +578,13 @@ what local development needs.
   until it expires. Keep `JWT_EXPIRATION_MINUTES` short if that matters.
 - Keep MySQL (`3307`), the services (`8081–8083`), Eureka and Config Server off the public
   internet; publish only the gateway behind HTTPS.
+- On Render, secrets are generated or entered in the dashboard (`sync: false`), `SEED_DEMO_DATA`
+  is off, and private services are not publicly routable. Use HTTPS so `Secure` cookies are sent.
 - There is no rate limiting on login/registration yet.
 
 ---
 
-## 13. Troubleshooting
+## 14. Troubleshooting
 
 | Symptom | Cause and fix |
 |---------|---------------|
@@ -492,7 +606,7 @@ what local development needs.
 
 ---
 
-## 14. Related docs
+## 15. Related docs
 
 - `../README.md` — architecture, API table, design decisions.
 - `../frontend/README.md` — the website, routes, and how login/CSRF work in the browser.

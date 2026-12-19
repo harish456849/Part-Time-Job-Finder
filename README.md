@@ -99,11 +99,14 @@ parttime-jobs/
 │   ├── auth-service/
 │   ├── job-service/
 │   ├── application-service/
-│   └── Dockerfile                 # one image per service (prebuilt jar)
+│   ├── Dockerfile                 # multi-stage build: Maven -> JRE (one image per service)
+│   └── .dockerignore              # keeps target/, uploads/ out of Docker build context
 ├── backend-legacy/                # archived monolith (reference only, safe to delete)
 ├── frontend/                      # React (Vite) app - API paths unchanged
 │   ├── README.md                  # frontend setup, routes, build, troubleshooting
 │   └── src/api.js                 # JWT + CSRF client
+├── .github/workflows/main.yaml    # GitHub Actions CI: backend tests/build + frontend build
+├── render.yaml                    # Render Blueprint for the six backend services
 ├── docker-compose.yml             # MySQL + Mailpit (+ full stack under "stack" profile)
 ├── start-dev.bat                  # build + start everything on Windows
 ├── run-backend-demo.bat           # same, with in-memory H2 databases
@@ -316,6 +319,10 @@ curl -b cookies.txt -c cookies.txt -H "Content-Type: application/json" ^
   POST/PATCH/DELETE. The cookie is accepted by every service, so the React client is unchanged.
   A stale pair returns 403 with `"code":"CSRF"` (the SPA refreshes and retries once); a role
   failure returns `"code":"FORBIDDEN"`. `/api/auth/csrf` is served with `Cache-Control: no-store`.
+- **Cross-site deployment (Render)**: when the SPA and API are on different sites, set
+  `CSRF_COOKIE_SAME_SITE=None` and `CSRF_COOKIE_SECURE=true` on auth/job/application services
+  so browsers send the CSRF cookie on credentialed cross-origin calls. Local development keeps
+  the default `Lax` cookie over HTTP.
 - **CORS** is configured once at the gateway (`CORS_ORIGINS`).
 - **Internal endpoints** require `X-Internal-Token` and are not exposed by the gateway.
 
@@ -383,15 +390,18 @@ temporarily unavailable.
 
 | Env var | Default | Purpose |
 |---------|---------|---------|
+| `PORT` | per service (`8080` gateway, `8081` auth, `8082` job, `8083` application, `8761` Eureka, `8888` config) | Port the service listens on. Render sets `PORT=10000`, so all services listen there |
 | `CONFIG_SERVER_URL` | `http://localhost:8888` | Config Server address (`optional:` import) |
 | `EUREKA_URL` | `http://localhost:8761/eureka/` | Eureka registry |
-| `EUREKA_HOSTNAME` | `localhost` | Hostname registered in Eureka (Docker sets the service name) |
+| `EUREKA_HOSTNAME` | `localhost` | Hostname registered in Eureka (Docker/Render sets the service name) |
 | `DB_URL` | `jdbc:mysql://localhost:3307/parttime_<service>?...` | Per-service schema |
 | `DB_USERNAME` / `DB_PASSWORD` | `root` / `root` | MySQL credentials |
 | `JWT_SECRET` | dev-only placeholder | HS256 key, **32+ bytes in production** |
 | `JWT_EXPIRATION_MINUTES` | `1440` | Token lifetime |
 | `INTERNAL_TOKEN` | dev-only placeholder | Shared `X-Internal-Token` for `/internal/**` |
 | `CORS_ORIGINS` | `http://localhost:5173,http://localhost:3000` | Gateway CORS |
+| `CSRF_COOKIE_SAME_SITE` | `Lax` | CSRF cookie `SameSite`; use `None` with `Secure=true` when frontend and API are different sites (Render) |
+| `CSRF_COOKIE_SECURE` | `false` | Mark the CSRF cookie `Secure` (HTTPS only) |
 | `UPLOAD_DIR` | `uploads` (relative to `backend/`) | Where uploaded certificates are stored |
 | `MAX_CERTIFICATE_BYTES` | `5242880` (5 MB) | Per-file certificate size limit |
 | `MAX_CERTIFICATES_PER_USER` | `10` | Certificates allowed per student |
@@ -408,18 +418,65 @@ temporarily unavailable.
 ## Docker (whole stack)
 
 ```bat
-cd backend
-mvn -DskipTests package
-cd ..
 docker compose --profile stack up -d --build
 ```
+
+Each service image is built from source by the multi-stage `backend/Dockerfile` (Maven build
+stage -> JRE runtime stage), so you do **not** need to run `mvn package` on the host first. The
+first build is slower because Maven dependencies are downloaded inside the image.
 
 The gateway is published on **8080**, Eureka on **8761**, Config Server on **8888**, and
 Mailpit on **8025**. Containers register in Eureka with `EUREKA_HOSTNAME=<service-name>`, so
 `lb://` resolves inside the Compose network. A plain `docker compose up -d` still starts only
 MySQL + Mailpit for local development.
 
-> The Dockerfile copies prebuilt jars, so always run `mvn package` first.
+---
+
+## Deploy on Render
+
+The repo is ready for Render with a root-level **`render.yaml` Blueprint** (backend) plus the
+existing React app deployed as a Render **Static Site**. See `backend/README.md` section 12 for
+the complete walkthrough and troubleshooting; the short version:
+
+1. **Create a MySQL database** (external managed MySQL, e.g. Aiven, Railway, Clever Cloud or
+   TiDB Cloud — Render does not provide managed MySQL). Create the three schemas
+   `parttime_auth`, `parttime_job`, `parttime_application` if your provider does not allow
+   `createDatabaseIfNotExist=true`. Note the JDBC URLs for each schema.
+2. **Push branch `first-deployment`** (or merge it into `main` first and change the `branch:`
+   lines in `render.yaml` to `main`). In Render: **New → Blueprint** → select this repo and
+   branch `first-deployment`. Render reads `render.yaml` and creates:
+   - private services: `parttime-discovery-server`, `parttime-config-server`,
+     `parttime-auth-service` (with a persistent disk at `/var/data`),
+     `parttime-job-service`, `parttime-application-service`;
+   - one public web service: `parttime-api-gateway`.
+3. **Fill the `sync: false` values** Render asks for during Blueprint creation:
+   `DB_USERNAME`, `DB_PASSWORD`, three `DB_URL`s (one per schema), `CORS_ORIGINS` (your frontend
+   origin, e.g. `https://your-frontend.onrender.com`, **no trailing slash**) and `FRONTEND_URL`
+   (same frontend URL). `JWT_SECRET` and `INTERNAL_TOKEN` are generated by Render automatically.
+4. **Point the frontend at the gateway.** On your Render Static Site open **Environment** and
+   set `VITE_API_URL=https://<parttime-api-gateway>.onrender.com/api` (use the actual gateway
+   URL from the Render dashboard), then trigger **Manual Deploy → Clear build cache & deploy**.
+   Keep the SPA rewrite `/*` → `/index.html` and publish directory `dist` (root directory
+   `frontend`, build command `npm ci && npm run build`).
+5. **Verify.** Open `https://<parttime-api-gateway>.onrender.com/api/health`; it should return
+   `{"status":"ok",...}`. Private services take a minute to register in Eureka; the first API
+   call after a cold start can briefly return `503`, so reload after a few seconds.
+
+Notes:
+
+- All backend services listen on Render's `PORT` (default `10000`); internal URLs in
+  `render.yaml` use `:10000` and service names must match those env vars.
+- Cross-site CSRF is already configured for you: `CSRF_COOKIE_SAME_SITE=None` and
+  `CSRF_COOKIE_SECURE=true` on the three servlet services, and `CORS_ORIGINS` on the gateway.
+- `SEED_DEMO_DATA=false` by default on Render. To load the demo accounts/jobs for a showcase,
+  temporarily set it to `"true"` on **both** `parttime-auth-service` and `parttime-job-service`
+  and redeploy. Remember the demo accounts have public passwords such as `Admin@123` — turn
+  demo seeding off again after testing.
+- Uploaded certificates are stored on the `parttime-auth-uploads` disk mounted at `/var/data`
+  (`UPLOAD_DIR=/var/data/uploads`), so they survive redeploys.
+- Cost note: Render's free tier does not include private services or persistent disks; the five
+  private services use `plan: starter`, while the gateway uses `plan: free` (it sleeps when idle).
+  Check Render's current pricing before syncing; an external MySQL instance may also cost money.
 
 ---
 

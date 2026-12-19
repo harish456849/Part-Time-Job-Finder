@@ -1,0 +1,193 @@
+# Render Blueprint for the PartTime microservices backend.
+#
+# Use: Render Dashboard -> New -> Blueprint -> connect this repository and
+# choose the branch containing this file (`first-deployment`). Render creates
+# the six backend services below from the single multi-stage Dockerfile in
+# `backend/` and deploys every push to that branch.
+#
+# Requirements before syncing:
+#   1. A MySQL database (external managed MySQL, e.g. Aiven/Railway/Clever
+#      Cloud/TiDB Cloud). Create the three schemas `parttime_auth`,
+#      `parttime_job` and `parttime_application` if your provider does not
+#      allow `createDatabaseIfNotExist=true`.
+#   2. The URL of the deployed React frontend (for CORS_ORIGINS / FRONTEND_URL).
+#   3. Values for the `sync: false` variables below, which Render prompts for
+#      during Blueprint creation.
+#
+# All services listen on Render's `PORT` variable (default 10000), so internal
+# addresses use port 10000. Service names must stay in sync with the
+# EUREKA_URL / CONFIG_SERVER_URL / EUREKA_HOSTNAME values below and with the
+# discovery-server registration hostnames.
+
+envVarGroups:
+  - name: parttime-secrets
+    envVars:
+      # Shared by auth/job/application services and generated once by Render.
+      - key: JWT_SECRET
+        generateValue: true
+      - key: INTERNAL_TOKEN
+        generateValue: true
+      # Credentials for your external MySQL database.
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+
+services:
+  - type: private_service
+    name: parttime-discovery-server
+    branch: first-deployment
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerBuildArgs:
+      - key: SERVICE
+        value: discovery-server
+    envVars:
+      - key: JAVA_OPTS
+        value: -Xmx256m -XX:MaxMetaspaceSize=128m
+
+  - type: private_service
+    name: parttime-config-server
+    branch: first-deployment
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerBuildArgs:
+      - key: SERVICE
+        value: config-server
+    envVars:
+      - key: JAVA_OPTS
+        value: -Xmx256m -XX:MaxMetaspaceSize=128m
+
+  - type: private_service
+    name: parttime-auth-service
+    branch: first-deployment
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerBuildArgs:
+      - key: SERVICE
+        value: auth-service
+    envVars:
+      - fromGroup: parttime-secrets
+      # JDBC URL for the parttime_auth schema, e.g.
+      # jdbc:mysql://HOST:PORT/parttime_auth?createDatabaseIfNotExist=true&useSSL=true&serverTimezone=UTC
+      - key: DB_URL
+        sync: false
+      - key: CONFIG_SERVER_URL
+        value: http://parttime-config-server:10000
+      - key: EUREKA_URL
+        value: http://parttime-discovery-server:10000/eureka/
+      - key: EUREKA_HOSTNAME
+        value: parttime-auth-service
+      # The SPA and API are different sites on Render.
+      - key: CSRF_COOKIE_SAME_SITE
+        value: None
+      - key: CSRF_COOKIE_SECURE
+        value: "true"
+      # Render persistent disk below is mounted at /var/data.
+      - key: UPLOAD_DIR
+        value: /var/data/uploads
+      - key: SEED_DEMO_DATA
+        value: "false"
+      - key: JAVA_OPTS
+        value: -Xmx256m -XX:MaxMetaspaceSize=128m
+    disk:
+      name: parttime-auth-uploads
+      mountPath: /var/data
+      sizeGB: 1
+
+  - type: private_service
+    name: parttime-job-service
+    branch: first-deployment
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerBuildArgs:
+      - key: SERVICE
+        value: job-service
+    envVars:
+      - fromGroup: parttime-secrets
+      # JDBC URL for the parttime_job schema.
+      - key: DB_URL
+        sync: false
+      - key: CONFIG_SERVER_URL
+        value: http://parttime-config-server:10000
+      - key: EUREKA_URL
+        value: http://parttime-discovery-server:10000/eureka/
+      - key: EUREKA_HOSTNAME
+        value: parttime-job-service
+      - key: CSRF_COOKIE_SAME_SITE
+        value: None
+      - key: CSRF_COOKIE_SECURE
+        value: "true"
+      - key: SEED_DEMO_DATA
+        value: "false"
+      - key: JAVA_OPTS
+        value: -Xmx256m -XX:MaxMetaspaceSize=128m
+
+  - type: private_service
+    name: parttime-application-service
+    branch: first-deployment
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerBuildArgs:
+      - key: SERVICE
+        value: application-service
+    envVars:
+      - fromGroup: parttime-secrets
+      # JDBC URL for the parttime_application schema.
+      - key: DB_URL
+        sync: false
+      - key: CONFIG_SERVER_URL
+        value: http://parttime-config-server:10000
+      - key: EUREKA_URL
+        value: http://parttime-discovery-server:10000/eureka/
+      - key: EUREKA_HOSTNAME
+        value: parttime-application-service
+      - key: CSRF_COOKIE_SAME_SITE
+        value: None
+      - key: CSRF_COOKIE_SECURE
+        value: "true"
+      # Email notifications stay off until SMTP is configured (MAIL_HOST,
+      # MAIL_PORT, MAIL_USERNAME, MAIL_PASSWORD, MAIL_SMTP_AUTH=true,
+      # MAIL_STARTTLS=true, MAIL_ENABLED=true).
+      - key: MAIL_ENABLED
+        value: "false"
+      # Deployed frontend URL, used in "Review application" email links.
+      - key: FRONTEND_URL
+        sync: false
+      - key: JAVA_OPTS
+        value: -Xmx256m -XX:MaxMetaspaceSize=128m
+
+  - type: web
+    name: parttime-api-gateway
+    branch: first-deployment
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerBuildArgs:
+      - key: SERVICE
+        value: api-gateway
+    healthCheckPath: /api/health
+    envVars:
+      - key: CONFIG_SERVER_URL
+        value: http://parttime-config-server:10000
+      - key: EUREKA_URL
+        value: http://parttime-discovery-server:10000/eureka/
+      - key: EUREKA_HOSTNAME
+        value: parttime-api-gateway
+      # Comma-separated browser origins allowed to call the API, e.g.
+      # https://your-frontend.onrender.com (no trailing slash).
+      - key: CORS_ORIGINS
+        sync: false
+      - key: JAVA_OPTS
+        value: -Xmx256m -XX:MaxMetaspaceSize=128m

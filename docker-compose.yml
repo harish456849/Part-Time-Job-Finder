@@ -34,8 +34,10 @@ services:
   # Full Spring Cloud stack. These are NOT started by a plain `docker compose up`
   # (they use the "stack" profile). To run everything in Docker:
   #
-  #   cd backend && mvn -DskipTests package && cd ..
   #   docker compose --profile stack up -d --build
+  #
+  # Each image builds its service from source with the multi-stage
+  # backend/Dockerfile (no host `mvn package` needed).
   #
   # The React app then talks to http://localhost:8080 exactly as in local dev.
   # ---------------------------------------------------------------------------

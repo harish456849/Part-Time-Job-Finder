@@ -1,0 +1,8 @@
+# Build context is backend/. Keep host build output, uploads and editor
+# metadata out of the Docker build context.
+**/target
+uploads
+**/*.log
+.idea
+.vscode
+*.iml
